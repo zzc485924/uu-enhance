@@ -71,9 +71,10 @@ src/           补丁本体
   signatures.h 自动生成的特征码（scripts/gen_sigs.py emit 产出，勿手改）
   resolver.cpp 抗更新定位器（字符串 + .pdata）
   config.cpp   ini 读写（unlock_member / bypass_entitlement，无 UI，首次运行写出默认值）
-  offsets.h    4.50.0 / 4.49.0 / 4.42.1 / 4.40.1 / 4.40.0 isControlled / DeviceDesktopScene RVA
-               以及 4.50.0 / 4.49.0 的会员字段偏移与权益判定 RVA（ver::kEnt）；只是快路径，
+  offsets.h    4.53.0 / 4.50.0 / 4.49.0 / 4.42.1 / 4.40.1 / 4.40.0 isControlled / DeviceDesktopScene RVA
+               以及 4.53.0 / 4.50.0 / 4.49.0 的会员字段偏移与权益判定 RVA（ver::kEnt）；只是快路径，
                实际以 signatures.h 校验为准
+  version.def  MinGW 构建用的 17 个转发导出（对应 proxy.cpp 里 MSVC 的 #pragma comment(linker, "/EXPORT"))
 
 installer/     一键安装器
   installer.cpp  GUI + 自动查找 + 释放/卸载 + 更新检查
@@ -83,8 +84,19 @@ installer/     一键安装器
 
 scripts/
   gen_sigs.py  特征码生成/校验（emit 重建 signatures.h，check 验证任意 exe）
+  fix_mingw_manifest.py  MinGW 构建后处理：把 RT_MANIFEST/ID 1 重定向到 installer.manifest
 vendor/minhook/ MinHook 源码
 ```
+
+## 构建路径
+
+- **MSVC（原路径）**：`cmake -S . -B build -G "Visual Studio 17 2022" -A x64` + `cmake --build build --config Release`。
+- **MinGW-w64（无 VS 时，本机用的这条）**：见 README「构建」里的 Ninja 命令，产物在 `build-mingw/`。
+  兼容处理：`proxy.cpp` 导出走 `src/version.def`；`hooks.cpp` 的 `__try/__except` 在 GCC 下换成
+  `page_ok()`（VirtualQuery 校验）等价路径，`_ReturnAddress()` 换成 `__builtin_return_address(0)`；
+  GNU ld 强制插入默认 manifest（asInvoker，RT_MANIFEST/ID 1），所以 MinGW 下把 `installer.rc` 的
+  manifest 编到 ID 2（`UURE_MANIFEST_ID=2`），链接后再由 `fix_mingw_manifest.py` 把 ID 1 的目录项
+  重定向到 ID 2 的数据项。
 
 ## 会员 / 权益解锁（entitlement.cpp）
 
@@ -138,7 +150,32 @@ v1.5.3 把 `tray.cpp` / `update.cpp` / `session.h` 连同 `debug_snapshot` 一�
 
 ## 适配 GameViewer 新版本
 
-4.40 起只保留「被控期间仍可远控其他主机」。版本表在 `src/offsets.h`（当前支持 4.50.0.6652 / 4.49.0.6162 / 4.42.1.2835 / 4.40.1.2090 / 4.40.0.1780）。
+4.40 起只保留「被控期间仍可远控其他主机」。版本表在 `src/offsets.h`（当前支持 4.53.0.8416 / 4.50.0.6652 / 4.49.0.6162 / 4.42.1.2835 / 4.40.1.2090 / 4.40.0.1780）。
+
+### 4.53.0.8416 适配记录（2026-12，SizeOfImage=0x4DA5000）
+
+`python scripts/gen_sigs.py check --exe bin/GameViewer.exe` 16 项全部唯一命中，`signatures.h` 不用重生成。
+新 RVA 已写进 `kVer` / `kEnt`（本机实测 `known=1`，15 个 hook 全部走 `(rva)` 快路径装上）：
+
+| 钩子 | 4.50 RVA | 4.53 RVA |
+| --- | --- | --- |
+| isControlled | 0x2EEF40 | 0x2F6F90 |
+| dispatcher（ret = +0x4D，call [rax+0F0h] 仍在 +0x47） | 0x2F8440 | 0x3004B0 |
+| DeviceDesktopScene::render | 0x42F240 | 0x42DBF0 |
+| DesktopButton setEnabled | 0x723FC0 | 0x72C5C0 |
+| isToolEnabled | 0xB52AE0 | 0xB7EF80 |
+| memberApply / memberType / memberStatus / is_member / is_expired | 0x938790 / 0x937B00 / 0x937AE0 / 0x9391C0 / 0x9391E0 | 0x9549B0 / 0x953D20 / 0x953D00 / 0x9553E0 / 0x955400 |
+| qualityCheck / fpsCheck / bitrateCheck / featureCheck | 0x11137A0 / 0x1113AA0 / 0x1112860 / 0xD1ED80 | 0x1183530 / 0x1183830 / 0x11825F0 / 0xD4D3A0 |
+| fpsLimit / bitrateLimit | 0x1114A80 / 0x1112FA0 | 0x1184810 / 0x1182D30 |
+
+结构层面逐项复核（IDA 反汇编）：
+- `render` 0x42DBF0 被编译器拆成子函数（0x42E240 / 0x42C640 / 0x735950 → 0x400B00 操作条；0x735950 → 0x425870 桌面区绘制），
+  hook 仍挂在原入口；`+0x69/+0x6a` 由 0x425870 读取（+0x69=0 判不可控、+0x6a=1 藏进入桌面），`+0x8c` 仍由 render 本体读，
+  `+0x8d/+0x8e` 由 0x400B00 读，`+0xd8/+0xe0` 工具 vector 仍 12 字节步长（0x439610 逐项比对 toolId/+4/+5/+8 badge）。
+- 会员字段偏移 +0x868/+0x7F0/+0x870/+0x874/+0x8B4 在 memberApply 0x9549B0 的写入与 memberType/Status/Expired 的读取里原样存在；
+  ICF 副本距离仍 0xC90。
+- 权益判定 16 字节结构不变：允许分支 0xD4D0A0 写 `[rcx]=1,[rcx+4]=code,[rcx+8]=1,[rcx+0xC]=0`，拒绝分支 0xD4D230/0xD4D720 写 `[rcx]=0,[rcx+8]=0,[rcx+0xC]=reason`。
+- 次虚表槽 +0xF0（0x41CC5D8）仍指向 isControlled。
 
 ### 小版本更新：先跑特征码，别急着改表
 

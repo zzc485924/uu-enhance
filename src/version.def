@@ -1,0 +1,22 @@
+; MinGW 构建用导出表：与 proxy.cpp 里 MSVC 的
+;   #pragma comment(linker, "/EXPORT:name=my_name")
+; 一一对应（17 个 version.dll 导出，全部转发到系统 version.dll）。
+LIBRARY version.dll
+EXPORTS
+    GetFileVersionInfoA        = my_GetFileVersionInfoA
+    GetFileVersionInfoW        = my_GetFileVersionInfoW
+    GetFileVersionInfoExA      = my_GetFileVersionInfoExA
+    GetFileVersionInfoExW      = my_GetFileVersionInfoExW
+    GetFileVersionInfoSizeA    = my_GetFileVersionInfoSizeA
+    GetFileVersionInfoSizeW    = my_GetFileVersionInfoSizeW
+    GetFileVersionInfoSizeExA  = my_GetFileVersionInfoSizeExA
+    GetFileVersionInfoSizeExW  = my_GetFileVersionInfoSizeExW
+    GetFileVersionInfoByHandle = my_GetFileVersionInfoByHandle
+    VerQueryValueA             = my_VerQueryValueA
+    VerQueryValueW             = my_VerQueryValueW
+    VerLanguageNameA           = my_VerLanguageNameA
+    VerLanguageNameW           = my_VerLanguageNameW
+    VerFindFileA               = my_VerFindFileA
+    VerFindFileW               = my_VerFindFileW
+    VerInstallFileA            = my_VerInstallFileA
+    VerInstallFileW            = my_VerInstallFileW

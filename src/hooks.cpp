@@ -21,8 +21,14 @@ using fn_is_ctrl436_t = bool(__fastcall*)(void*);
 static fn_is_ctrl436_t o_isCtrlNarrow436 = nullptr;
 static uintptr_t g_isCtrlConnectRet436 = 0;
 static uintptr_t g_isCtrlGuardRet436 = 0;
+#ifdef _MSC_VER
+#define UURE_RETURN_ADDRESS() _ReturnAddress()
+#else
+// MinGW 的 intrin.h 只有 _ReturnAddress 声明、没有内联实现，直接用 GCC 内建
+#define UURE_RETURN_ADDRESS() __builtin_return_address(0)
+#endif
 static bool __fastcall h_isCtrlNarrow436(void* thiz) {
-    const uintptr_t ret = (uintptr_t)_ReturnAddress();
+    const uintptr_t ret = (uintptr_t)UURE_RETURN_ADDRESS();
     if (ret == g_isCtrlConnectRet436 || ret == g_isCtrlGuardRet436) return false;
     return o_isCtrlNarrow436(thiz);
 }
@@ -42,12 +48,37 @@ static uintptr_t g_deviceActionControlledOff436 = 0;
 static uintptr_t g_deviceActionEnabledOff436 = 0;
 static uintptr_t g_deviceBottomToolsVecOff436 = 0;
 static uintptr_t g_deviceBottomToolStride436 = 0;
+#ifndef _MSC_VER
+// MinGW/GCC 没有 MSVC 的 __try/__except：读写前用 VirtualQuery 校验目标页，访问非法内存时
+// 放弃本次覆写/恢复，效果与 SEH 保护等价。
+static bool page_ok(const void* p, size_t n, bool write) {
+    if (!p || !n) return false;
+    const unsigned char* cur = static_cast<const unsigned char*>(p);
+    const unsigned char* end = cur + n;
+    while (cur < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(cur, &mbi, sizeof(mbi)) != sizeof(mbi)) return false;
+        if (mbi.State != MEM_COMMIT) return false;
+        if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+        if (write && !(mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY |
+                                      PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+            return false;
+        const unsigned char* next =
+            static_cast<const unsigned char*>(mbi.BaseAddress) + mbi.RegionSize;
+        if (next <= cur) return false;
+        cur = next;
+    }
+    return true;
+}
+#endif
+
 static void __fastcall h_deviceSceneRender436(void* scene, unsigned char* data) {
     struct SavedFlag {
         unsigned char* ptr;
         unsigned char value;
     } saved[32]{};
     size_t savedCount = 0;
+#ifdef _MSC_VER
     __try {
         if (data && g_deviceDesktopAllowedOff436 && g_deviceDesktopControlledOff436) {
             const unsigned int platform = *(unsigned int*)(data + 0x60);
@@ -89,6 +120,45 @@ static void __fastcall h_deviceSceneRender436(void* scene, unsigned char* data) 
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+#else
+    if (data && g_deviceDesktopAllowedOff436 && g_deviceDesktopControlledOff436 &&
+        page_ok(data + 0x60, 4, false)) {
+        const unsigned int platform = *(unsigned int*)(data + 0x60);
+        if (platform == 1 || platform == 4 || platform == 8) {
+            auto overridePtr = [&](unsigned char* ptr, unsigned char value) {
+                if (!ptr || savedCount >= sizeof(saved) / sizeof(saved[0])) return;
+                if (!page_ok(ptr, 1, true)) return;
+                saved[savedCount++] = { ptr, *ptr };
+                *ptr = value;
+            };
+            auto overrideFlag = [&](uintptr_t off, unsigned char value) {
+                if (!off) return;
+                overridePtr(data + off, value);
+            };
+            overrideFlag(g_deviceDesktopAllowedOff436, 1);
+            overrideFlag(g_deviceDesktopControlledOff436, 0);
+            overrideFlag(g_deviceActionAllowedOff436, 1);
+            overrideFlag(g_deviceActionControlledOff436, 0);
+            overrideFlag(g_deviceActionEnabledOff436, 1);
+            if (g_deviceBottomToolsVecOff436 && g_deviceBottomToolStride436 >= 8 &&
+                page_ok(data + g_deviceBottomToolsVecOff436, 16, false)) {
+                unsigned char* begin = *(unsigned char**)(data + g_deviceBottomToolsVecOff436);
+                unsigned char* end = *(unsigned char**)(data + g_deviceBottomToolsVecOff436 + 8);
+                const size_t stride = g_deviceBottomToolStride436;
+                if (begin && end && end >= begin && (size_t)(end - begin) <= stride * 16) {
+                    for (unsigned char* p = begin; p + stride <= end; p += stride) overridePtr(p + 4, 1);
+                }
+            }
+        }
+    }
+
+    o_deviceSceneRender436(scene, data);
+
+    while (savedCount) {
+        --savedCount;
+        if (page_ok(saved[savedCount].ptr, 1, true)) *saved[savedCount].ptr = saved[savedCount].value;
+    }
+#endif
 }
 
 // DesktopButton 的启用状态（setEnabled 语义：a2=0 置 state 3=禁用）。

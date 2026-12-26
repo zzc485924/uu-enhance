@@ -4,11 +4,19 @@ project(uu_enhance CXX C RC)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# 源码含中文注释(UTF-8)，让 MSVC 以 UTF-8 解析，避免代码页 936 误读
-add_compile_options(/utf-8)
-
-# 静态链接 CRT，使产物为零依赖的 drop-in
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+if(MSVC)
+    # 源码含中文注释(UTF-8)，让 MSVC 以 UTF-8 解析，避免代码页 936 误读
+    add_compile_options(/utf-8)
+    # 静态链接 CRT，使产物为零依赖的 drop-in
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+else()
+    # MinGW-w64 (GCC) 构建路径：源码同样是 UTF-8；静态链接 libgcc/libstdc++/winpthread，
+    # 让 version.dll 依旧是零依赖的 drop-in（本机无 VS 时用这条路径出产物）。
+    add_compile_options(-finput-charset=UTF-8 -fexec-charset=UTF-8)
+    add_link_options(-static -static-libgcc -static-libstdc++)
+    # installer.rc 里有中文注释，windres 需要显式按 UTF-8 读
+    set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --codepage=65001")
+endif()
 
 # 从 app.h 取版本号(唯一定义处)，用于安装器产物名
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/app.h")
@@ -18,7 +26,7 @@ set(UURE_VER "${CMAKE_MATCH_1}")
 
 set(MINHOOK_DIR ${CMAKE_SOURCE_DIR}/vendor/minhook)
 
-add_library(uu_version SHARED
+set(UU_DLL_SOURCES
     src/dllmain.cpp
     src/proxy.cpp
     src/hooks.cpp
@@ -34,6 +42,12 @@ add_library(uu_version SHARED
     ${MINHOOK_DIR}/src/trampoline.c
     ${MINHOOK_DIR}/src/hde/hde64.c
 )
+if(NOT MSVC)
+    # MSVC 用 proxy.cpp 里的 #pragma comment(linker, "/EXPORT:...") 生成导出表；
+    # MinGW 没有这个 pragma，改由等价的 .def 文件提供 17 个转发导出。
+    list(APPEND UU_DLL_SOURCES src/version.def)
+endif()
+add_library(uu_version SHARED ${UU_DLL_SOURCES})
 # app.h also supplies strings compiled into C++ objects. Make version/name changes
 # rebuild those objects even when the generator's header dependency cache is stale.
 set_property(SOURCE
@@ -96,7 +110,25 @@ set_target_properties(uu_installer PROPERTIES OUTPUT_NAME "uu-enhance-installer-
 target_link_libraries(uu_installer PRIVATE
     user32 shell32 ole32 advapi32 comctl32 version winhttp rstrtmgr)
 # 我们在 installer.rc 里自带 manifest(申请管理员权限), 关掉链接器默认生成的那个避免冲突
-target_link_options(uu_installer PRIVATE /MANIFEST:NO)
+if(MSVC)
+    target_link_options(uu_installer PRIVATE /MANIFEST:NO)
+else()
+    # MinGW：入口是 wWinMain，需要 -municode
+    target_compile_options(uu_installer PRIVATE -municode)
+    target_link_options(uu_installer PRIVATE -municode)
+    # GNU ld 会强制插入一份自己的默认 manifest 到 RT_MANIFEST/ID 1（asInvoker），
+    # 和 installer.rc 里的 ID 1 合并失败。这里把我们的 manifest 编到 ID 2，
+    # 链接后再由脚本把 ID 1 的目录项重定向到它（详见 scripts/fix_mingw_manifest.py）。
+    target_compile_definitions(uu_installer PRIVATE UURE_MANIFEST_ID=2)
+    find_program(UURE_PYTHON NAMES python python3)
+    if(NOT UURE_PYTHON)
+        message(FATAL_ERROR "MinGW 构建需要 python 来修正安装器 manifest（scripts/fix_mingw_manifest.py）")
+    endif()
+    add_custom_command(TARGET uu_installer POST_BUILD
+        COMMAND ${UURE_PYTHON} "${CMAKE_SOURCE_DIR}/scripts/fix_mingw_manifest.py" "$<TARGET_FILE:uu_installer>"
+        COMMENT "重定向安装器 manifest 到 ID 1"
+        VERBATIM)
+endif()
 
 # UPX 最大压缩安装器(装了 upx 才压, 没有则跳过, 不阻断构建)
 find_program(UPX_EXE upx)

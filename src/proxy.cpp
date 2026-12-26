@@ -2,7 +2,12 @@
 
 static HMODULE g_real = nullptr;
 
+#ifdef _MSC_VER
 #define EXPORT(name) __pragma(comment(linker, "/EXPORT:" #name "=my_" #name))
+#else
+// MinGW/GCC 没有 link.exe 的 #pragma comment：导出表由 src/version.def 提供（见 CMakeLists）。
+#define EXPORT(name)
+#endif
 
 EXPORT(GetFileVersionInfoA)        EXPORT(GetFileVersionInfoW)
 EXPORT(GetFileVersionInfoExA)      EXPORT(GetFileVersionInfoExW)

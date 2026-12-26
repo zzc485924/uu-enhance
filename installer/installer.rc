@@ -7,7 +7,13 @@
 IDR_PAYLOAD_DLL RCDATA "version.dll"
 
 // 申请管理员权限 + 现代控件外观 + 高 DPI
-1 RT_MANIFEST "installer.manifest"
+// MSVC 直接编成 ID 1；MinGW 下 GNU ld 会强制塞一个自己的默认 manifest 到 ID 1，
+// 所以 MinGW 构建把这份编到 ID 2，链接后再由 scripts/fix_mingw_manifest.py 把 ID 1
+// 的目录项重定向到这份（见 CMakeLists.txt）。
+#ifndef UURE_MANIFEST_ID
+#define UURE_MANIFEST_ID 1
+#endif
+UURE_MANIFEST_ID RT_MANIFEST "installer.manifest"
 
 // exe 文件属性里的版本信息, 跟补丁版本号一致
 VS_VERSION_INFO VERSIONINFO

@@ -6,6 +6,25 @@ namespace ver {
 
 // 4.40 只保留「被控期间仍可远控其他主机」。观看/仅浏览走官方能力。
 
+// 4.53.0.8416 定位（SizeOfImage=0x4DA5000）：16 个钩子特征码全部唯一命中，RVA 整体漂移：
+//   isControlled      0x2EEF40 -> 0x2F6F90      dispatcher 0x2F8440 -> 0x3004B0（call [rax+0F0h] 仍在 +0x47，
+//                                              返回地址 = 函数 +0x4D；次虚表槽 +0xF0 仍指向 isControlled）
+//   render            0x42F240 -> 0x42DBF0      DesktopButton setEnabled 0x723FC0 -> 0x72C5C0
+//   isToolEnabled     0xB52AE0 -> 0xB7EF80
+//   memberApply       0x938790 -> 0x9549B0      memberType 0x937B00 -> 0x953D20（ICF 副本距离仍 0xC90）
+//   memberStatus      0x937AE0 -> 0x953D00      is_member 0x9391C0 -> 0x9553E0
+//   is_expired        0x9391E0 -> 0x955400
+//   qualityCheck      0x11137A0-> 0x1183530     fpsCheck 0x1113AA0 -> 0x1183830
+//   bitrateCheck      0x1112860-> 0x11825F0     featureCheck 0xD1ED80 -> 0xD4D3A0
+//   fpsLimit          0x1114A80-> 0x1184810     bitrateLimit 0x1112FA0 -> 0x1182D30
+//   4.53 的 render 被拆成若干子函数（0x42E240 / 0x42C640 / 0x735950 / 0x400B00），但 hook 仍挂在
+//   同一个入口 0x42DBF0 上，字段语义与偏移原样成立：
+//     +0x69/+0x6a 由 0x425870（经 0x735950 调用）读取：+0x69=0 判不可控、+0x6a=1 藏进入桌面；
+//     +0x8c 由 render 本体读（操作条外层门）；+0x8d/+0x8e 由 0x400B00 读（样式/能力位）；
+//     +0xd8/+0xe0 仍是底部工具 vector（0x439610 按 12 字节步长逐项比对 toolId/+4/+5/+8 badge）。
+//   会员字段偏移（+0x868/+0x870/+0x874/+0x8B4/+0x7F0）在 4.53 同样没变；权益判定 16 字节结构
+//   （allowed@+0 / code@+4 / has_value@+8 / block_reason@+12）由允许分支 0xD4D0A0、拒绝分支
+//   0xD4D230/0xD4D720 复核一致。
 // 4.50.0.6652 定位（SizeOfImage=0x4C1C000）：代码与 4.49.0 **逐字节等价**（只变了 call/jmp 相对位移、
 //   绝对地址与数据段位置），RVA 整体漂移。逐项验证结果（scripts/gen_sigs.py 全函数掩码比对，差异 0 字节）：
 //   isControlled      0x2EED40 -> 0x2EEF40      dispatcher 0x2F8240 -> 0x2F8440（call [rax+0F0h] 仍在 +0x47，
@@ -76,6 +95,8 @@ struct VerSet {
 };
 
 inline const VerSet kVer[] = {
+    // GameViewer 4.53.0.8416  SizeOfImage=0x4DA5000
+    { L"4.53.0.8416", 0x2F6F90, 0x3004FD, 0x3004FD, 0x42DBF0, 0x69, 0x6a, 0x8c, 0, 0x8d, 0xd8, 12, 0x72C5C0, 0xB7EF80, 0x4DA5000 },
     // GameViewer 4.50.0.6652  SizeOfImage=0x4C1C000
     { L"4.50.0.6652", 0x2EEF40, 0x2F848D, 0x2F848D, 0x42F240, 0x69, 0x6a, 0x8c, 0, 0x8d, 0xd8, 12, 0x723FC0, 0xB52AE0, 0x4C1C000 },
     // GameViewer 4.49.0.6162  SizeOfImage=0x4C12000
@@ -131,6 +152,11 @@ struct EntSet {
 };
 
 inline const EntSet kEnt[] = {
+    // GameViewer 4.53.0.8416  SizeOfImage=0x4DA5000
+    { L"4.53.0.8416",
+      0x9549B0, 0x953D20, 0x953D00, 0x9553E0, 0x955400,
+      0x1183530, 0x1183830, 0x11825F0, 0xD4D3A0, 0x1184810, 0x1182D30,
+      0x4DA5000 },
     // GameViewer 4.50.0.6652  SizeOfImage=0x4C1C000
     { L"4.50.0.6652",
       0x938790, 0x937B00, 0x937AE0, 0x9391C0, 0x9391E0,

@@ -13,12 +13,13 @@
 
 | GameViewer | 状态 |
 | --- | --- |
-| **4.50.0.6652** | 当前适配 |
+| **4.53.0.8416** | 当前适配 |
+| 4.50.0.6652 | 适配（上一版） |
 | 4.49.0.6162 | 适配（会员/权益解锁从这版开始） |
 | 4.42.1.2835 | 兼容（仅「被控期间仍可远控」） |
 | 4.40.1.2090 / 4.40.0.1780 | 兼容（仅「被控期间仍可远控」） |
 
-**小版本更新通常直接可用**：装载时每个钩子都先用特征码校验一遍（函数入口 + 定值 32 字节，`call/jmp` 相对位移与绝对地址已通配），RVA 漂移就在 `.text` 里现场重新定位，所以「只重链接、代码没变」的更新不用等新版补丁（4.49.0 → 4.50.0 就是这种，16 个钩子函数全函数掩码比对差异 0 字节）。定位不全或布局守卫（两个锚点字符串）不过时不会安装任何 hook，直接放弃，不会把进程改坏。
+**小版本更新通常直接可用**：装载时每个钩子都先用特征码校验一遍（函数入口 + 定值 32 字节，`call/jmp` 相对位移与绝对地址已通配），RVA 漂移就在 `.text` 里现场重新定位，所以「只重链接、代码没变」的更新不用等新版补丁（4.49.0 → 4.50.0 就是这种，16 个钩子函数全函数掩码比对差异 0 字节；4.50.0 → 4.53.0 的 16 个特征码同样全部唯一命中，RVA 整体漂移、`render` 被编译器拆成了几个子函数，但入口和字段偏移都不变）。定位不全或布局守卫（两个锚点字符串）不过时不会安装任何 hook，直接放弃，不会把进程改坏。
 
 ## 功能
 
@@ -66,6 +67,16 @@ cmake --build build --config Release
 ```
 
 产物在 `build/Release/`：`version.dll` 和 `uu-enhance-installer-<版本>.exe`（DLL 已内嵌）。
+
+没有 Visual Studio 的机器可以用 MinGW-w64（GCC）+ Ninja 走同一条 CMake：
+
+```powershell
+cmake -S . -B build-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_RC_COMPILER=windres
+cmake --build build-mingw
+```
+
+MinGW 路径下 `proxy.cpp` 的导出表改由 `src/version.def` 提供，`hooks.cpp` 的 SEH 保护改用 `VirtualQuery` 校验；GNU ld 会强插一份自己的默认 manifest，构建后用 `scripts/fix_mingw_manifest.py` 把 `RT_MANIFEST/ID 1` 重定向回 `installer.manifest`。
 
 ## 边界与风险
 
